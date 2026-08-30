@@ -1,0 +1,9 @@
+# derived media - regenerate with edit/prep.sh, build_gfx.py, render.py
+edit/gfx/
+edit/sections/
+edit/src.mp4
+edit/logo_raw.png
+edit/vstab.trf
+edit/assets/live_raw.mp4
+edit/assets/live_stab.mp4
+__pycache__/
