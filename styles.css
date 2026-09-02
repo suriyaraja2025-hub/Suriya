@@ -13,6 +13,8 @@
   --warn-bg: #fef3c7;
   --bad: #b91c1c;
   --bad-bg: #fee2e2;
+  --info: #1e40af;
+  --info-bg: #dbeafe;
   --none-bg: #eef2f7;
   --tap: 52px;
   --radius: 14px;
@@ -32,6 +34,8 @@
     --warn-bg: #3a2c07;
     --bad: #f87171;
     --bad-bg: #3d1414;
+    --info: #93c5fd;
+    --info-bg: #16294d;
     --none-bg: #1b2740;
   }
 }
@@ -113,6 +117,7 @@ p { margin: 8px 0; }
 .good { color: var(--good); }
 .warn { color: var(--warn); }
 .bad  { color: var(--bad); }
+.info { color: var(--info); }
 
 .btn {
   min-height: var(--tap);
@@ -235,6 +240,7 @@ p { margin: 8px 0; }
 .dot.good { background: var(--good-bg); color: var(--good); }
 .dot.warn { background: var(--warn-bg); color: var(--warn); }
 .dot.bad  { background: var(--bad-bg);  color: var(--bad); }
+.dot.info { background: var(--info-bg); color: var(--info); }
 
 .badge {
   font-size: .78rem;
@@ -257,13 +263,50 @@ p { margin: 8px 0; }
   padding: 7px 10px 7px 12px;
   border-bottom: 1px solid var(--line);
 }
-.cprow:last-child { border-bottom: 0; }
+.cpgroup:last-child .cpsub:empty + .cprow,
+.cpgroup:last-child .subrow:last-child { border-bottom: 0; }
+.cpgroup:last-child:has(.cpsub:empty) .cprow { border-bottom: 0; }
+
+/* Detail that hangs off a status: who permitted an absence, what was wrong
+   with a uniform. Indented and tinted so it reads as belonging to the row above. */
+.subrow {
+  padding: 8px 12px 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.subrow.pending { opacity: .6; }
+.subnote { display: block; color: var(--muted); font-size: .78rem; margin-bottom: 6px; }
+.subrow .subnote:last-child { margin-bottom: 0; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: .84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chip.on { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+.chip.static {
+  min-height: 0;
+  padding: 3px 8px;
+  font-size: .74rem;
+  cursor: default;
+  background: var(--bad-bg);
+  border-color: transparent;
+  color: var(--bad);
+}
 .cprow.allok { grid-template-columns: 1fr; padding: 10px 12px; }
 .cprow.allok .btn { margin-top: 0; min-height: 44px; font-size: .9rem; }
 
 .cpmeta { display: flex; flex-direction: column; min-width: 0; }
 .cpname { font-weight: 600; font-size: .95rem; }
-.cpsub { color: var(--muted); font-size: .76rem; }
+.cphint { color: var(--muted); font-size: .76rem; }
 
 .status {
   min-height: var(--tap);
@@ -282,6 +325,7 @@ p { margin: 8px 0; }
 .status.good { background: var(--good-bg); color: var(--good); border-color: transparent; }
 .status.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
 .status.bad  { background: var(--bad-bg);  color: var(--bad);  border-color: transparent; }
+.status.info { background: var(--info-bg); color: var(--info); border-color: transparent; }
 .status.pending { opacity: .6; }
 
 .detail {
@@ -296,6 +340,13 @@ p { margin: 8px 0; }
   cursor: pointer;
 }
 .detail.has { border-style: solid; color: var(--ink); }
+.detail.nudge {
+  border-style: solid;
+  border-color: var(--warn);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-weight: 800;
+}
 .revdot {
   position: absolute;
   top: 6px; right: 6px;
@@ -320,7 +371,7 @@ p { margin: 8px 0; }
 .prow {
   display: grid;
   grid-template-columns: 1fr 56px;
-  grid-template-areas: "name score" "counts score" "cov cov";
+  grid-template-areas: "name score" "counts score" "items items" "cov cov";
   gap: 2px 10px;
   padding: 12px 14px;
   align-items: center;
@@ -344,6 +395,7 @@ p { margin: 8px 0; }
 }
 .pcounts { grid-area: counts; display: flex; gap: 12px; font-size: .85rem; color: var(--muted); }
 .pcounts b { color: inherit; font-size: .95rem; }
+.pitems { grid-area: items; display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .pcov { grid-area: cov; margin-top: 4px; }
 .scoring { font-size: .9rem; }
 
@@ -488,6 +540,7 @@ textarea { min-height: 90px; resize: vertical; }
 .pill.good { background: var(--good-bg); color: var(--good); }
 .pill.warn { background: var(--warn-bg); color: var(--warn); }
 .pill.bad  { background: var(--bad-bg);  color: var(--bad); }
+.pill.info { background: var(--info-bg); color: var(--info); }
 .histmeta { color: var(--muted); font-size: .76rem; }
 .histnote { font-size: .86rem; white-space: pre-wrap; }
 

@@ -73,6 +73,16 @@ database without losing the newer entries.
 
 ## What the app guarantees
 
+- **A permitted absence is not a fault.** Every attendance checkpoint has an
+  **Excused** step at the end of its tap cycle, for a student who was late or
+  away with a staff member's permission. It is recorded and counted (an "E"
+  column in the week and month reports) but scores zero, so it can never raise
+  a flag. Because an excused entry only holds up if you can say who authorised
+  it, the row shows a **?** until you tap through and name the staff member.
+- **A uniform violation says what was wrong.** Tapping a Uniform Check to
+  Violation opens a row of options underneath — Name tag, Shoes, Slacks, Wrong
+  colour, Other — and any number can apply. The week and month reports list
+  which items keep recurring for each student.
 - **Nothing logged is ever overwritten.** Every tap appends a new record. The
   "current" value of a checkpoint is simply its newest record; the earlier ones
   stay in the database with their own timestamps. Tap the ＋ / 📷 button on any
@@ -116,6 +126,7 @@ Per student, over the last 7 or 30 days:
 | uniform violation | 1 |
 | minor incident | 2 |
 | major incident | 4 |
+| **excused** | **0 — counted and shown, never scored** |
 
 Students are sorted worst score first, and flagged at or above a threshold you
 set (default 3). Both the threshold and the weights are editable under **Setup →

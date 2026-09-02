@@ -1,7 +1,7 @@
 // Watch Log — UI.
 
 import {
-  CHECKPOINTS, CHECKPOINT_BY_ID, GOOD_STATUS,
+  CHECKPOINTS, CHECKPOINT_BY_ID, GOOD_STATUS, NO_FAULT, UNIFORM_ITEMS,
   STATUS_LABEL, STATUS_SHORT, STATUS_DOT, STATUS_TONE,
   CATEGORIES, SEVERITIES,
   nextStatus, dayKey, addDays, lastNDays, prettyDay, shortDay, prettyStamp,
@@ -25,6 +25,7 @@ const S = {
   dayEvents: [],                // every entry revision for S.date
   dayState: new Map(),          // "sid|day|cp" -> current entry event
   pending: new Map(),           // "sid|cp" -> {status, seq} being written right now
+  pendingItems: new Map(),      // "sid|cp" -> {items, seq} for uniform detail chips
   expanded: new Set(),
   period: null,                 // cached week/month computation
   lastBackupAt: null,
@@ -104,6 +105,7 @@ async function reloadDay() {
   S.dayEvents = await db.eventsInRange('entry', S.date, S.date);
   S.dayState = db.reduceEntries(S.dayEvents);
   S.pending.clear();
+  S.pendingItems.clear();
 }
 
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
@@ -175,6 +177,12 @@ function currentEntry(sid, cp) {
   return S.dayState.get(`${sid}|${S.date}|${cp}`) || null;
 }
 
+function currentItems(sid, cp) {
+  const p = S.pendingItems.get(`${sid}|${cp}`);
+  if (p) return p.items;
+  return S.dayState.get(`${sid}|${S.date}|${cp}`)?.items || [];
+}
+
 function backupBanner() {
   if (!S.lastBackupAt) {
     return S.dayEvents.length || S.incidents.length
@@ -198,7 +206,7 @@ function renderToday() {
       const st = currentStatus(s.sid, cp.id);
       if (st) {
         marked++;
-        if (st === 'late' || st === 'absent' || st === 'violation') issues++;
+        if (!NO_FAULT.has(st)) issues++;
       }
     }
   }
@@ -241,7 +249,7 @@ function studentCard(s) {
     const st = currentStatus(s.sid, cp.id);
     if (st) {
       marked++;
-      if (st === 'late' || st === 'absent' || st === 'violation') issues++;
+      if (!NO_FAULT.has(st)) issues++;
     }
     const tone = st ? STATUS_TONE[st] : 'none';
     return `<i class="dot ${tone}" title="${esc(cp.name)}">${st ? esc(STATUS_DOT[st]) : ''}</i>`;
@@ -266,37 +274,110 @@ function studentCard(s) {
     </section>`;
 }
 
+// A checkpoint is a group: the row itself, plus a slot underneath for detail
+// that only some statuses carry (who permitted an absence, what was wrong with
+// a uniform). The row's buttons are built once and thereafter updated in place
+// — replacing them mid-tap would drop the second tap of a fast double-tap,
+// because a detached button no longer reaches the delegated click handler.
 function checkpointRow(s, cp) {
-  const st = currentStatus(s.sid, cp.id);
-  const entry = currentEntry(s.sid, cp.id);
-  const pending = S.pending.has(`${s.sid}|${cp.id}`);
-  const tone = st ? STATUS_TONE[st] : 'none';
-  const revs = db.revisionsFor(S.dayEvents, s.sid, S.date, cp.id).length;
-  const noteCount = entry?.note ? 1 : 0;
-  const photoCount = entry?.photos?.length || 0;
-
+  const detailBits = detailButtonState(s.sid, cp.id);
   return `
-    <div class="cprow">
-      <div class="cpmeta">
-        <span class="cpname">${esc(cp.name)}</span>
-        <span class="cpsub">${cp.due ? `due ${esc(cp.due)}` : ''}${cp.due && cp.hint ? ' · ' : ''}${cp.hint ? esc(cp.hint) : ''}</span>
+    <div class="cpgroup" data-cpg="${esc(cp.id)}">
+      <div class="cprow">
+        <div class="cpmeta">
+          <span class="cpname">${esc(cp.name)}</span>
+          <span class="cphint">${cp.due ? `due ${esc(cp.due)}` : ''}${cp.due && cp.hint ? ' · ' : ''}${cp.hint ? esc(cp.hint) : ''}</span>
+        </div>
+        <button class="${statusClass(s.sid, cp.id)}"
+                data-act="cycle" data-sid="${esc(s.sid)}" data-cp="${esc(cp.id)}">${statusText(s.sid, cp.id)}</button>
+        <button class="${detailBits.cls}"
+                data-act="detail" data-sid="${esc(s.sid)}" data-cp="${esc(cp.id)}"
+                aria-label="Note, photos and history for ${esc(cp.name)}">${detailBits.html}</button>
       </div>
-      <button class="status ${tone} ${pending ? 'pending' : ''}"
-              data-act="cycle" data-sid="${esc(s.sid)}" data-cp="${esc(cp.id)}">
-        ${st ? esc(STATUS_SHORT[st]) : '—'}
-      </button>
-      <button class="detail ${noteCount || photoCount ? 'has' : ''}"
-              data-act="detail" data-sid="${esc(s.sid)}" data-cp="${esc(cp.id)}"
-              aria-label="Note, photos and history for ${esc(cp.name)}">
-        ${noteCount ? '📝' : ''}${photoCount ? `📷${photoCount}` : ''}${!noteCount && !photoCount ? '＋' : ''}
-        ${revs > 1 ? `<i class="revdot" title="${revs} revisions"></i>` : ''}
-      </button>
+      <div class="cpsub" data-for="${esc(currentStatus(s.sid, cp.id) || '')}">${checkpointSub(s.sid, cp.id)}</div>
     </div>`;
+}
+
+const statusText = (sid, cpId) => {
+  const st = currentStatus(sid, cpId);
+  return st ? STATUS_SHORT[st] : '—';
+};
+
+const statusClass = (sid, cpId) => {
+  const st = currentStatus(sid, cpId);
+  return `status ${st ? STATUS_TONE[st] : 'none'}${S.pending.has(`${sid}|${cpId}`) ? ' pending' : ''}`;
+};
+
+function detailButtonState(sid, cpId) {
+  const st = currentStatus(sid, cpId);
+  const entry = currentEntry(sid, cpId);
+  const revs = db.revisionsFor(S.dayEvents, sid, S.date, cpId).length;
+  const note = !!entry?.note;
+  const photos = entry?.photos?.length || 0;
+  const excusedBy = entry?.excusedBy || '';
+  // An excused entry with nobody named is the gap that undermines it later, so
+  // the row asks for the name instead of looking finished.
+  const needsWho = st === 'excused' && !excusedBy;
+  return {
+    cls: `detail${note || photos || excusedBy ? ' has' : ''}${needsWho ? ' nudge' : ''}`,
+    html: `${needsWho ? '?' : ''}${note ? '📝' : ''}${photos ? `📷${photos}` : ''}` +
+      `${!needsWho && !note && !photos ? '＋' : ''}` +
+      `${revs > 1 ? `<i class="revdot" title="${revs} revisions"></i>` : ''}`,
+  };
+}
+
+/** Detail that hangs below a checkpoint, if its current status carries any. */
+function checkpointSub(sid, cpId) {
+  const st = currentStatus(sid, cpId);
+  if (st === 'excused') {
+    const by = currentEntry(sid, cpId)?.excusedBy || '';
+    return by
+      ? `<div class="subrow"><span class="subnote">Permitted by ${esc(by)}</span></div>`
+      : `<div class="subrow"><span class="subnote">Tap ? to record which staff member gave permission</span></div>`;
+  }
+  if (st === 'violation') {
+    const chosen = currentItems(sid, cpId);
+    const chips = UNIFORM_ITEMS.map(item => `
+      <button class="chip${chosen.includes(item) ? ' on' : ''}"
+              data-act="uitem" data-sid="${esc(sid)}" data-cp="${esc(cpId)}" data-item="${esc(item)}"
+              aria-pressed="${chosen.includes(item)}">${esc(item)}</button>`).join('');
+    return `<div class="subrow items${S.pendingItems.has(`${sid}|${cpId}`) ? ' pending' : ''}">
+        <span class="subnote">What was wrong${chosen.length ? '' : ' — tap all that apply'}</span>
+        <div class="chips">${chips}</div>
+      </div>`;
+  }
+  return '';
 }
 
 /* ---------------- Cycling ---------------- */
 
 let tapSeq = 0;
+
+/**
+ * Build the next revision of a checkpoint entry.
+ *
+ * Notes and photos always carry forward — they are evidence and stay attached
+ * whatever the status becomes. The status-specific fields only carry forward
+ * while they still mean something, so a Violation that gets corrected to
+ * Compliant does not silently keep "Shoes" hanging off it, and the earlier
+ * revision still holds the original detail.
+ */
+function entryEvent(sid, cpId, status, cur, extra = {}) {
+  const ev = {
+    type: 'entry',
+    sid,
+    dkey: S.date,
+    cp: cpId,
+    status,
+    note: cur?.note || '',
+    photos: cur?.photos ? [...cur.photos] : [],
+    supersedes: cur?.id || null,
+    ...extra,
+  };
+  if (ev.status === 'excused') ev.excusedBy = extra.excusedBy ?? (cur?.excusedBy || '');
+  if (ev.status === 'violation') ev.items = extra.items ?? (cur?.items ? [...cur.items] : []);
+  return ev;
+}
 
 function cycleCheckpoint(sid, cpId) {
   const cp = CHECKPOINT_BY_ID[cpId];
@@ -319,16 +400,7 @@ function cycleCheckpoint(sid, cpId) {
     // notes, photos and supersedes pointer off the revision just written.
     const cur = currentEntry(sid, cpId);
     try {
-      const ev = {
-        type: 'entry',
-        sid,
-        dkey: S.date,
-        cp: cpId,
-        status: next,
-        note: cur?.note || '',
-        photos: cur?.photos ? [...cur.photos] : [],
-        supersedes: cur?.id || null,
-      };
+      const ev = entryEvent(sid, cpId, next, cur);
       const [saved] = await db.append([ev]);
       S.dayEvents.push(saved);
       S.dayState.set(`${sid}|${S.date}|${cpId}`, saved);
@@ -346,14 +418,86 @@ function cycleCheckpoint(sid, cpId) {
   });
 }
 
+/**
+ * Repaint one checkpoint without disturbing its buttons.
+ *
+ * The status button in particular is updated in place: it is the thing being
+ * tapped, and swapping the element out from under a finger mid-burst detaches
+ * it from the delegated click handler, so the next tap of a fast double-tap is
+ * silently lost. Only the detail slot underneath is rebuilt, and even the chips
+ * in it are toggled in place while the status has not changed.
+ */
 function paintCell(sid, cpId) {
   const card = view().querySelector(`.student[data-sid="${CSS.escape(sid)}"]`);
-  if (!card) return;
-  const btn = card.querySelector(`.status[data-cp="${CSS.escape(cpId)}"]`);
-  if (!btn) return;
-  const st = currentStatus(sid, cpId);
-  btn.className = `status ${st ? STATUS_TONE[st] : 'none'} ${S.pending.has(`${sid}|${cpId}`) ? 'pending' : ''}`;
-  btn.textContent = st ? STATUS_SHORT[st] : '—';
+  const group = card?.querySelector(`.cpgroup[data-cpg="${CSS.escape(cpId)}"]`);
+  if (!group) return;
+
+  const btn = group.querySelector('.status');
+  if (btn) {
+    btn.className = statusClass(sid, cpId);
+    btn.textContent = statusText(sid, cpId);
+  }
+
+  const detailBtn = group.querySelector('.detail');
+  if (detailBtn) {
+    const bits = detailButtonState(sid, cpId);
+    detailBtn.className = bits.cls;
+    detailBtn.innerHTML = bits.html;
+  }
+
+  const sub = group.querySelector('.cpsub');
+  if (!sub) return;
+  const st = currentStatus(sid, cpId) || '';
+  if (sub.dataset.for === st && st === 'violation') {
+    // Same status, so keep the chip elements and just re-mark them.
+    const chosen = currentItems(sid, cpId);
+    sub.querySelector('.subrow')?.classList.toggle('pending', S.pendingItems.has(`${sid}|${cpId}`));
+    for (const chip of sub.querySelectorAll('.chip')) {
+      const on = chosen.includes(chip.dataset.item);
+      chip.classList.toggle('on', on);
+      chip.setAttribute('aria-pressed', String(on));
+    }
+    const note = sub.querySelector('.subnote');
+    if (note) note.textContent = `What was wrong${chosen.length ? '' : ' — tap all that apply'}`;
+    return;
+  }
+  sub.dataset.for = st;
+  sub.innerHTML = checkpointSub(sid, cpId);
+}
+
+/** Toggle one "what was wrong" chip under a Uniform Violation. */
+function toggleUniformItem(sid, cpId, item) {
+  const key = `${sid}|${cpId}`;
+  const cur = currentItems(sid, cpId);
+  const next = cur.includes(item) ? cur.filter(i => i !== item) : [...cur, item];
+  // Keep the canonical order so two entries listing the same problems read the
+  // same way, whatever order they were tapped in.
+  next.sort((a, b) => UNIFORM_ITEMS.indexOf(a) - UNIFORM_ITEMS.indexOf(b));
+
+  const seq = ++tapSeq;
+  S.pendingItems.set(key, { items: next, seq });
+  paintCell(sid, cpId);
+  saving(1);
+
+  enqueue(async () => {
+    const entry = currentEntry(sid, cpId);
+    try {
+      const [saved] = await db.append([
+        entryEvent(sid, cpId, 'violation', entry, { items: next }),
+      ]);
+      S.dayEvents.push(saved);
+      S.dayState.set(`${sid}|${S.date}|${cpId}`, saved);
+      if (S.pendingItems.get(key)?.seq === seq) S.pendingItems.delete(key);
+      S.period = null;
+      paintCell(sid, cpId);
+    } catch (err) {
+      if (S.pendingItems.get(key)?.seq === seq) S.pendingItems.delete(key);
+      paintCell(sid, cpId);
+      fail(err, 'Not saved');
+    } finally {
+      saving(-1);
+    }
+  });
 }
 
 function paintStudentHead(sid) {
@@ -383,7 +527,7 @@ function updateDayStat() {
   for (const s of students) {
     for (const cp of CHECKPOINTS) {
       const st = currentStatus(s.sid, cp.id);
-      if (st) { marked++; if (st === 'late' || st === 'absent' || st === 'violation') issues++; }
+      if (st) { marked++; if (!NO_FAULT.has(st)) issues++; }
     }
   }
   const slots = students.length * CHECKPOINTS.length;
@@ -436,6 +580,7 @@ async function openDetail(sid, cpId) {
   const entry = currentEntry(sid, cpId);
   const revisions = db.revisionsFor(S.dayEvents, sid, S.date, cpId);
 
+  const status = currentStatus(sid, cpId);
   const draft = {
     note: entry?.note || '',
     photos: entry?.photos ? [...entry.photos] : [],
@@ -443,7 +588,14 @@ async function openDetail(sid, cpId) {
 
   const body = document.createElement('div');
   body.innerHTML = `
-    <p class="sheetsub">${esc(student?.name || '')} · ${esc(prettyDay(S.date))}${cp.due ? ` · due ${esc(cp.due)}` : ''}</p>
+    <p class="sheetsub">${esc(student?.name || '')} · ${esc(prettyDay(S.date))}${cp.due ? ` · due ${esc(cp.due)}` : ''}${status ? ` · ${esc(STATUS_LABEL[status])}` : ''}</p>
+    ${status === 'excused' ? `
+    <label class="fld">
+      <span>Permitted by *</span>
+      <input type="text" id="d-by" value="${esc(entry?.excusedBy || '')}"
+             placeholder="Which staff member gave permission" autocomplete="off" />
+      <p class="hint">An excused entry scores nothing, so record who authorised it. Without a name it is hard to defend later.</p>
+    </label>` : ''}
     <label class="fld">
       <span>Note</span>
       <textarea id="d-note" rows="3" placeholder="What happened (optional)">${esc(draft.note)}</textarea>
@@ -493,18 +645,19 @@ async function openDetail(sid, cpId) {
 
   async function save() {
     const note = body.querySelector('#d-note').value.trim();
+    const by = body.querySelector('#d-by')?.value.trim() ?? null;
     const samePhotos =
       draft.photos.length === (entry?.photos?.length || 0) &&
       draft.photos.every((p, i) => p === entry.photos[i]);
-    if (note === (entry?.note || '') && samePhotos) { closeSheet(); return; }
+    const sameBy = by === null || by === (entry?.excusedBy || '');
+    if (note === (entry?.note || '') && samePhotos && sameBy) { closeSheet(); return; }
     sheet.busy(true);
     try {
-      const ev = {
-        type: 'entry', sid, dkey: S.date, cp: cpId,
-        status: entry?.status ?? null,
-        note, photos: draft.photos,
-        supersedes: entry?.id || null,
-      };
+      const ev = entryEvent(sid, cpId, entry?.status ?? null, entry, {
+        note,
+        photos: draft.photos,
+        ...(by === null ? {} : { excusedBy: by }),
+      });
       const [saved] = await db.append([ev]);
       S.dayEvents.push(saved);
       S.dayState.set(`${sid}|${S.date}|${cpId}`, saved);
@@ -523,6 +676,10 @@ function revLine(e) {
   return `<div class="histrow">
     <span class="pill ${e.status ? STATUS_TONE[e.status] : 'none'}">${e.status ? esc(STATUS_LABEL[e.status]) : 'Cleared'}</span>
     <span class="histmeta">${esc(prettyStamp(e.at))}${retro ? ' · logged later' : ''}</span>
+    ${e.status === 'excused'
+      ? `<span class="histnote">${e.excusedBy ? `Permitted by ${esc(e.excusedBy)}` : 'No staff member recorded'}</span>` : ''}
+    ${e.status === 'violation' && e.items?.length
+      ? `<span class="histnote">${e.items.map(esc).join(' · ')}</span>` : ''}
     ${e.note ? `<span class="histnote">${esc(e.note)}</span>` : ''}
     ${e.photos?.length ? `<span class="histnote">📷 ${e.photos.length} photo${e.photos.length === 1 ? '' : 's'}</span>` : ''}
   </div>`;
@@ -614,11 +771,12 @@ function renderPeriod(n) {
       </label>
       <div class="hint">${flagged} of ${rows.length} student${rows.length === 1 ? '' : 's'} at or above the threshold. Sorted worst first.</div>
     </div>
-    <div class="legend">L = lates · A = absences · U = uniform violations · I = incidents</div>
+    <div class="legend">L = lates · A = absences · U = uniform violations · I = incidents · E = excused (never scored)</div>
     ${rows.length ? rows.map(r => periodRow(r.s, r.t)).join('') : '<div class="card pad empty">No students yet.</div>'}
     <div class="card pad scoring">
       <b>How the score is built</b>
       <div class="hint">late ×${S.settings.wLate} · absent ×${S.settings.wAbsent} · uniform violation ×${S.settings.wViolation} · minor incident ×${S.settings.wMinor} · major incident ×${S.settings.wMajor}. Change these under Setup.</div>
+      <div class="hint">Excused entries are recorded and counted separately but add nothing to the score, so a student with staff permission is never flagged for it.</div>
     </div>`;
 
   $('#thr').addEventListener('change', async e => {
@@ -639,7 +797,12 @@ function periodRow(s, t) {
         <span class="${t.absent ? 'bad' : ''}">A <b>${t.absent}</b></span>
         <span class="${t.violation ? 'bad' : ''}">U <b>${t.violation}</b></span>
         <span class="${t.incidents ? 'bad' : ''}">I <b>${t.incidents}</b></span>
+        <span class="${t.excused ? 'info' : ''}">E <b>${t.excused}</b></span>
       </div>
+      ${t.uniformItems.length
+        ? `<div class="pitems">${t.uniformItems.map(([item, n]) =>
+             `<span class="chip static">${esc(item)}${n > 1 ? ` ×${n}` : ''}</span>`).join('')}</div>`
+        : ''}
       <div class="pcov hint">${t.marked}/${t.slots} checkpoints logged${t.unmarked ? ` · ${t.unmarked} not marked` : ''}</div>
     </section>`;
 }
@@ -1148,6 +1311,9 @@ function wire() {
         break;
       case 'cycle':
         cycleCheckpoint(sid, cp);
+        break;
+      case 'uitem':
+        toggleUniformItem(sid, cp, el.dataset.item);
         break;
       case 'detail':
         openDetail(sid, cp).catch(err => fail(err, 'Could not open'));

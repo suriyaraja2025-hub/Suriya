@@ -5,7 +5,7 @@
 // whenever any file below changes; the new worker precaches the new files and
 // deletes the previous cache on activate.
 
-const VERSION = 'watchlog-v1';
+const VERSION = 'watchlog-v2';
 
 const SHELL = [
   './',

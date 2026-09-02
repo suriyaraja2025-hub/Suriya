@@ -96,13 +96,13 @@ await page.click('.student:first-child .studenthead');
 const wake = page.locator('.student:first-child .status[data-cp="wake"]');
 check('starts unmarked', (await wake.textContent()).trim() === '—');
 const seen = [];
-for (let i = 0; i < 4; i++) {
+for (let i = 0; i < 5; i++) {
   await wake.click();
   await page.waitForFunction(() => !document.querySelector('.status.pending'));
   seen.push((await wake.textContent()).trim());
 }
-check('cycle On Time -> Late -> Absent -> clear',
-  JSON.stringify(seen) === JSON.stringify(['ON TIME', 'LATE', 'ABSENT', '—']), seen.join(','));
+check('cycle On Time -> Late -> Absent -> Excused -> clear',
+  JSON.stringify(seen) === JSON.stringify(['ON TIME', 'LATE', 'ABSENT', 'EXCUSED', '—']), seen.join(','));
 
 /* 3. every revision was kept */
 const revCount = await page.evaluate(async () => {
@@ -117,20 +117,85 @@ const revCount = await page.evaluate(async () => {
     };
   });
 });
-check('4 revisions retained (nothing overwritten)', revCount.length === 4, JSON.stringify(revCount.map(r=>r.status)));
+check('5 revisions retained (nothing overwritten)', revCount.length === 5, JSON.stringify(revCount.map(r=>r.status)));
 check('revisions carry timestamps', revCount.every(r => !!r.at));
 
 /* 4. two-state and uniform checkpoints */
 const yoga = page.locator('.student:first-child .status[data-cp="yoga"]');
 const yseen = [];
-for (let i = 0; i < 3; i++) { await yoga.click(); await page.waitForFunction(() => !document.querySelector('.status.pending')); yseen.push((await yoga.textContent()).trim()); }
-check('yoga cycles Present -> Absent -> clear',
-  JSON.stringify(yseen) === JSON.stringify(['PRESENT', 'ABSENT', '—']), yseen.join(','));
+for (let i = 0; i < 4; i++) { await yoga.click(); await page.waitForFunction(() => !document.querySelector('.status.pending')); yseen.push((await yoga.textContent()).trim()); }
+check('yoga cycles Present -> Absent -> Excused -> clear',
+  JSON.stringify(yseen) === JSON.stringify(['PRESENT', 'ABSENT', 'EXCUSED', '—']), yseen.join(','));
 const uni = page.locator('.student:first-child .status[data-cp="uniform"]');
 const useen = [];
 for (let i = 0; i < 3; i++) { await uni.click(); await page.waitForFunction(() => !document.querySelector('.status.pending')); useen.push((await uni.textContent()).trim()); }
 check('uniform cycles OK -> VIOLATION -> clear',
   JSON.stringify(useen) === JSON.stringify(['OK', 'VIOLATION', '—']), useen.join(','));
+
+/* 4b. Uniform Violation exposes "what was wrong" chips */
+await uni.click();   // back to OK
+await page.waitForFunction(() => !document.querySelector('.status.pending'));
+check('no uniform detail chips while compliant',
+  (await page.locator('.student:first-child .cpgroup[data-cpg="uniform"] .chip').count()) === 0);
+await uni.click();   // -> VIOLATION
+await page.waitForFunction(() => !document.querySelector('.status.pending'));
+const chipLabels = await page.$$eval('.student:first-child .cpgroup[data-cpg="uniform"] .chip',
+  els => els.map(e => e.textContent.trim()));
+check('violation reveals the uniform detail options',
+  JSON.stringify(chipLabels) === JSON.stringify(['Name tag','Shoes','Slacks','Wrong colour','Other']),
+  JSON.stringify(chipLabels));
+
+const chip = n => page.locator(`.student:first-child .cpgroup[data-cpg="uniform"] .chip`).nth(n);
+await chip(1).click();   // Shoes
+await page.waitForFunction(() => !document.querySelector('.subrow.pending'));
+await chip(0).click();   // Name tag
+await page.waitForFunction(() => !document.querySelector('.subrow.pending'));
+const onChips = await page.$$eval('.student:first-child .cpgroup[data-cpg="uniform"] .chip.on',
+  els => els.map(e => e.textContent.trim()));
+check('multiple uniform problems can be selected at once',
+  JSON.stringify(onChips) === JSON.stringify(['Name tag','Shoes']), JSON.stringify(onChips));
+
+await chip(1).click();   // un-tick Shoes
+await page.waitForFunction(() => !document.querySelector('.subrow.pending'));
+const afterOff = await page.$$eval('.student:first-child .cpgroup[data-cpg="uniform"] .chip.on',
+  els => els.map(e => e.textContent.trim()));
+check('a uniform problem can be un-ticked',
+  JSON.stringify(afterOff) === JSON.stringify(['Name tag']), JSON.stringify(afterOff));
+
+const uniRevs = await page.evaluate(async () => {
+  const db = await new Promise(r => { const q = indexedDB.open('watchlog'); q.onsuccess = () => r(q.result); });
+  return new Promise(r => { const out = [];
+    db.transaction('events','readonly').objectStore('events').openCursor().onsuccess = e => {
+      const c = e.target.result;
+      if (c) { if (c.value.cp === 'uniform') out.push(c.value); c.continue(); }
+      else r(out.sort((a,b)=>a.rev-b.rev).map(x => ({ s: x.status, i: x.items || null }))); }; });
+});
+check('every uniform-detail change is its own revision',
+  uniRevs.length === 8, JSON.stringify(uniRevs));
+check('uniform items recorded on the violation revisions',
+  JSON.stringify(uniRevs.at(-1)) === JSON.stringify({ s: 'violation', i: ['Name tag'] }),
+  JSON.stringify(uniRevs.at(-1)));
+check('items are not carried onto a non-violation status',
+  uniRevs.filter(r => r.s !== 'violation').every(r => r.i === null),
+  JSON.stringify(uniRevs));
+
+/* 4c. Excused needs a staff name and says so until it has one */
+const green = page.locator('.student:first-child .status[data-cp="green"]');
+await green.click(); await green.click(); await green.click();   // Present -> Absent -> Excused
+await page.waitForFunction(() => !document.querySelector('.status.pending'));
+check('green hour reaches Excused', (await green.textContent()).trim() === 'EXCUSED');
+check('an excused entry with no staff name is flagged for follow-up',
+  (await page.locator('.student:first-child .cpgroup[data-cpg="green"] .detail.nudge').count()) === 1);
+await page.click('.student:first-child .detail[data-cp="green"]');
+await page.waitForSelector('#d-by', { state: 'attached' });
+await page.fill('#d-by', 'Mr Rajan (warden)');
+await page.click('.sheetacts .btn.primary');
+await page.waitForSelector('.sheetwrap', { state: 'detached' });
+check('permitting staff member shown under the checkpoint',
+  (await page.locator('.student:first-child .cpgroup[data-cpg="green"] .subnote').textContent())
+    .includes('Mr Rajan (warden)'));
+check('follow-up marker clears once a name is recorded',
+  (await page.locator('.student:first-child .cpgroup[data-cpg="green"] .detail.nudge').count()) === 0);
 
 /* 5. photo picker must not force the camera */
 await page.click('.student:first-child .detail[data-cp="wake"]');
@@ -238,11 +303,16 @@ const week = await page.$$eval('.prow', els => els.map(e => ({
   counts: e.querySelector('.pcounts').textContent.replace(/\s+/g,' ').trim(),
 })));
 check('week view sorted worst first', week.every((r, i) => i === 0 || week[i-1].score >= r.score), JSON.stringify(week));
-// Arun: one retroactive late (1) + one major incident (4) = 5
+// Arun: retroactive late (1) + uniform violation (1) + major incident (4) = 6
 const arun = week.find(r => r.name === 'Arun Kumar');
-check('score = late(1) + major incident(4)', arun && arun.score === 5, JSON.stringify(arun));
+check('score = late(1) + uniform(1) + major incident(4)', arun && arun.score === 6, JSON.stringify(arun));
+check('an excused entry is counted but adds nothing to the score',
+  arun && arun.counts.includes('E 1'), JSON.stringify(arun));
 check('flag threshold 3 flags Arun', arun && arun.flagged, JSON.stringify(arun));
 check('retroactive late counted in the week window', arun && arun.counts.includes('L 1'), JSON.stringify(arun));
+const arunItems = await page.$$eval('.prow .pitems', els => els.map(e => e.textContent.trim()));
+check('week report names which uniform item was wrong',
+  arunItems.some(t => t.includes('Name tag')), JSON.stringify(arunItems));
 // Meera was marked all-fine, so she must score zero
 const meera = week.find(r => r.name === 'Meera Nair');
 check('an all-fine day scores zero', meera && meera.score === 0 && !meera.flagged, JSON.stringify(meera));
@@ -346,8 +416,18 @@ const imgOk = await page.evaluate(() => { const i = document.querySelector('.thu
 check('restored photo actually decodes', imgOk);
 const noteVal = await page.inputValue('#d-note');
 check('restored note intact', noteVal === 'Third late this week. Warned in person.', noteVal);
+await page.click('.sheetx');
+await page.waitForSelector('.sheetwrap', { state: 'detached' });
+check('excused staff name survived the backup round trip',
+  (await page.locator('.student:first-child .cpgroup[data-cpg="green"] .subnote').textContent())
+    .includes('Mr Rajan (warden)'));
+check('uniform detail survived the backup round trip',
+  (await page.$$eval('.student:first-child .cpgroup[data-cpg="uniform"] .chip.on',
+     els => els.map(e => e.textContent.trim()))).join() === 'Name tag');
+await page.click('.student:first-child .detail[data-cp="wake"]');
+await page.waitForSelector('.hist');
 const histAfter = await page.locator('.hist .histrow').count();
-check('full revision history restored', histAfter === 5, `got ${histAfter}`);
+check('full revision history restored', histAfter === 6, `got ${histAfter}`);
 await page.click('.sheetx');
 
 /* 15. importing the same file twice is a no-op */
@@ -389,10 +469,10 @@ await page.waitForSelector('#tabs button.on', { timeout: 15000 });
 await page.click('#tabs button[data-tab="today"]');
 await page.waitForSelector('.student');
 await page.click('.student:first-child .studenthead');
-const off = page.locator('.student:first-child .status[data-cp="green"]');
+const off = page.locator('.student:first-child .status[data-cp="afternoon"]');
 await off.click();
 await page.waitForFunction(() => !document.querySelector('.status.pending'));
-check('app loads and logs while fully offline', (await off.textContent()).trim() === 'PRESENT');
+check('app loads and logs while fully offline', (await off.textContent()).trim() === 'ON TIME');
 await ctx.setOffline(false);
 
 /* 19. removing a student keeps their history */
@@ -427,11 +507,11 @@ const meeraIdx = await page.$$eval('.student .sname', els => els.findIndex(e => 
 await page.click(`.student:nth-child(${meeraIdx + 1}) .studenthead`);
 await page.evaluate(i => {
   const b = document.querySelectorAll('.student')[i].querySelector('.status[data-cp="prayer"]');
-  b.click(); b.click(); b.click();   // three taps in one frame, no awaiting
+  b.click(); b.click(); b.click(); b.click();   // four taps in one frame, no awaiting
 }, meeraIdx);
 await page.waitForFunction(() => !document.querySelector('.status.pending'));
 const prayerBtn = page.locator(`.student:nth-child(${meeraIdx + 1}) .status[data-cp="prayer"]`);
-check('three taps in one frame land on the third status',
+check('four taps in one frame land on the fourth status',
   (await prayerBtn.textContent()).trim() === '—', await prayerBtn.textContent());
 const prayerRevs = await page.evaluate(async () => {
   const db = await new Promise(r => { const q = indexedDB.open('watchlog'); q.onsuccess = () => r(q.result); });
@@ -442,7 +522,7 @@ const prayerRevs = await page.evaluate(async () => {
       else r(out.sort((a,b) => a.rev - b.rev).map(x => x.status)); }; });
 });
 check('every rapid tap was recorded in order',
-  JSON.stringify(prayerRevs) === JSON.stringify(['ontime','late','absent',null]), JSON.stringify(prayerRevs));
+  JSON.stringify(prayerRevs) === JSON.stringify(['ontime','late','absent','excused',null]), JSON.stringify(prayerRevs));
 
 /* 22. screenshots */
 await page.click('#tabs button[data-tab="today"]');
@@ -456,6 +536,17 @@ await page.screenshot({ path: path.join(TMP, 'shot-week.png') });
 await page.click('#tabs button[data-tab="log"]');
 await page.waitForTimeout(200);
 await page.screenshot({ path: path.join(TMP, 'shot-incidents.png') });
+
+// A shot of the new detail options in context.
+await page.click('#tabs button[data-tab="today"]');
+await page.waitForSelector('.student');
+await page.click('.student:first-child .studenthead');
+await page.waitForTimeout(200);
+await page.evaluate(() => {
+  document.querySelector('.cpgroup[data-cpg="uniform"]')?.scrollIntoView({ block: 'center' });
+});
+await page.waitForTimeout(300);
+await page.screenshot({ path: path.join(TMP, 'shot-detail.png') });
 
 /* --- report --- */
 console.log('\n================ RESULTS ================');

@@ -24,22 +24,31 @@ export const CHECKPOINTS = [
 export const CHECKPOINT_BY_ID = Object.fromEntries(CHECKPOINTS.map(c => [c.id, c]));
 
 // Tap order. Tapping past the last entry clears back to unmarked (null).
+//
+// "Excused" sits at the end of the attendance cycles: a student who was late or
+// away with a staff member's permission was still not where they should have
+// been, so it has to be recorded — but it is not a fault, so it scores nothing
+// and can never contribute to a flag.
 export const CYCLES = {
-  punct:  ['ontime', 'late', 'absent'],
-  attend: ['present', 'absent'],
+  punct:  ['ontime', 'late', 'absent', 'excused'],
+  attend: ['present', 'absent', 'excused'],
   uniform:['compliant', 'violation'],
 };
 
 // The status a "mark everything fine" bulk action applies.
 export const GOOD_STATUS = { punct: 'ontime', attend: 'present', uniform: 'compliant' };
 
+// Statuses that carry no fault. Kept as a set so scoring, colouring and the
+// day summary all agree on what "not a problem" means.
+export const NO_FAULT = new Set(['ontime', 'present', 'compliant', 'excused']);
+
 export const STATUS_LABEL = {
-  ontime: 'On Time', late: 'Late', absent: 'Absent',
+  ontime: 'On Time', late: 'Late', absent: 'Absent', excused: 'Excused',
   present: 'Present', compliant: 'Compliant', violation: 'Violation',
 };
 
 export const STATUS_SHORT = {
-  ontime: 'ON TIME', late: 'LATE', absent: 'ABSENT',
+  ontime: 'ON TIME', late: 'LATE', absent: 'ABSENT', excused: 'EXCUSED',
   present: 'PRESENT', compliant: 'OK', violation: 'VIOLATION',
 };
 
@@ -47,14 +56,23 @@ export const STATUS_SHORT = {
 // was fine, a letter when it was not, so problems stand out without reading.
 export const STATUS_DOT = {
   ontime: '✓', present: '✓', compliant: '✓',
-  late: 'L', absent: 'A', violation: 'V',
+  late: 'L', absent: 'A', violation: 'V', excused: 'E',
 };
 
 export const STATUS_TONE = {
   ontime: 'good', present: 'good', compliant: 'good',
   late: 'warn',
   absent: 'bad', violation: 'bad',
+  excused: 'info',
 };
+
+/* ------------------------------------------------------------------ *
+ * Uniform Check
+ * ------------------------------------------------------------------ */
+
+// What was actually wrong. Recorded alongside a Violation so the record says
+// more than "something was wrong with the uniform"; several can apply at once.
+export const UNIFORM_ITEMS = ['Name tag', 'Shoes', 'Slacks', 'Wrong colour', 'Other'];
 
 export function nextStatus(kind, current) {
   const cycle = CYCLES[kind];
@@ -156,7 +174,8 @@ export function prettyStamp(iso) {
  */
 export function tally(entryState, incidents, sid, days, settings) {
   const s = withDefaults(settings);
-  let late = 0, absent = 0, violation = 0, marked = 0;
+  let late = 0, absent = 0, violation = 0, excused = 0, marked = 0;
+  const uniformItems = new Map();   // "Shoes" -> how many times
   const slots = days.length * CHECKPOINTS.length;
 
   for (const day of days) {
@@ -166,7 +185,13 @@ export function tally(entryState, incidents, sid, days, settings) {
       marked++;
       if (e.status === 'late') late++;
       else if (e.status === 'absent') absent++;
-      else if (e.status === 'violation') violation++;
+      else if (e.status === 'excused') excused++;
+      else if (e.status === 'violation') {
+        violation++;
+        for (const item of e.items || []) {
+          uniformItems.set(item, (uniformItems.get(item) || 0) + 1);
+        }
+      }
     }
   }
 
@@ -176,6 +201,8 @@ export function tally(entryState, incidents, sid, days, settings) {
     if (i.severity === 'Major') major++; else minor++;
   }
 
+  // Excused deliberately has no term here: a permitted absence is recorded and
+  // countable, but it never adds to the score and so can never raise a flag.
   const score =
     late * s.wLate +
     absent * s.wAbsent +
@@ -184,8 +211,9 @@ export function tally(entryState, incidents, sid, days, settings) {
     major * s.wMajor;
 
   return {
-    sid, late, absent, violation, minor, major,
+    sid, late, absent, violation, excused, minor, major,
     incidents: minor + major,
+    uniformItems: [...uniformItems.entries()].sort((a, b) => b[1] - a[1]),
     marked, slots, unmarked: slots - marked,
     score,
     flagged: score >= s.flagThreshold,
