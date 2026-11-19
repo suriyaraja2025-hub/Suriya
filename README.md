@@ -1,5 +1,7 @@
 # Watch Log
 
+> This repository also holds **Cafe Duty**, a separate cafe cleaning roster app, in [`cafe/`](cafe/README.md).
+
 A daily student discipline and attendance tracker for a single supervisor, built
 to be used on a phone every morning and to hold up as evidence months later.
 

@@ -5,7 +5,7 @@
 // whenever any file below changes; the new worker precaches the new files and
 // deletes the previous cache on activate.
 
-const VERSION = 'watchlog-v2';
+const VERSION = 'watchlog-v3';
 
 const SHELL = [
   './',
@@ -37,7 +37,8 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)));
+    // Only this app's old caches: Cafe Duty (in /cafe/) shares this site.
+    await Promise.all(keys.filter(k => k.startsWith('watchlog-') && k !== VERSION).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -48,6 +49,9 @@ self.addEventListener('fetch', event => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Cafe Duty is a separate app in /cafe/ with its own service worker.
+  // Never answer its requests, or it would open as Watch Log.
+  if (url.pathname.startsWith(new URL('./cafe/', self.registration.scope).pathname)) return;
 
   // Navigations: serve the cached shell so a cold start with no signal works.
   if (req.mode === 'navigate') {

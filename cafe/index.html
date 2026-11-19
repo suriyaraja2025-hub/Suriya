@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Cafe Duty</title>
+<meta name="description" content="Daily cafe cleaning roster: who is on which station for each meal, who showed up, and a monthly report. Works offline, stores everything on this device." />
+<meta name="theme-color" content="#0f766e" />
+<meta name="color-scheme" content="light dark" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Cafe Duty" />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+<link rel="icon" href="./icons/icon-192.png" sizes="192x192" />
+<link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+
+<header id="topbar">
+  <div class="brand">Cafe&nbsp;Duty</div>
+  <div id="saving" hidden>saving…</div>
+</header>
+
+<main id="view">
+  <div class="card pad">Loading…</div>
+</main>
+
+<nav id="tabs" aria-label="Sections">
+  <button data-tab="today" class="on">Today</button>
+  <button data-tab="report">Report</button>
+  <button data-tab="students">Students</button>
+  <button data-tab="setup">Setup</button>
+</nav>
+
+<div id="sheet-root"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<noscript>
+  <div class="card pad">Cafe Duty needs JavaScript. Turn it on in your browser settings.</div>
+</noscript>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
